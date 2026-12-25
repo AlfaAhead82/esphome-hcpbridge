@@ -49,14 +49,13 @@ void HoermannGarageEngine::setup(int8_t rx, int8_t tx, int8_t rts)
   }
   mb.slave(SLAVE_ID);
 
-  xTaskCreatePinnedToCore(
-      modbusServeTask, /* Function to implement the task */
-      "ModBusTask",    /* Name of the task */
-      10000,           /* Stack size in words */
-      NULL,            /* Task input parameter */
-      // 1,  /* Priority of the task */
+ xTaskCreatePinnedToCore(
+      modbusServeTask,
+      "ModBusTask",
+      10000,
+      NULL,
       configMAX_PRIORITIES - 1,
-      &modBusTask, /* Task handle. */
+      &modBusTask,
       1);          /* Core where the task should run */
 
   // Required for Write
