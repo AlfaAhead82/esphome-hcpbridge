@@ -14,7 +14,7 @@
 #define DEADREPORTTIMEOUT 60000
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-static HardwareSerial RS485Serial(1);
+extern HardwareSerial RS485Serial;
 #define RS485 RS485Serial
 #define PIN_TXD 5
 #define PIN_RXD 4
@@ -28,10 +28,7 @@ static HardwareSerial RS485Serial(1);
 #define PIN_RXD 16 // UART 2 RXD - G16
 #endif
 
-
 static const char *TAG_HCI = "HCI-BUS";
-
-
 
 class HoermannCommand
 {
@@ -103,7 +100,6 @@ public:
     long responseAge();
     void setState(State state);
     void setValid(bool isValid);
-
 };
 
 class HoermannGarageEngine
