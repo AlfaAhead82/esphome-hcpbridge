@@ -230,6 +230,176 @@ uint16_t HoermannGarageEngine::onCurrentStateChanged(TRegister *reg, uint16_t va
     case 0x80:
       this->state->setState(HoermannState::State::HALFOPEN);
       break;
+    case 0x09:
+      this->state->setState(HoermannState::State::MOVE_VENTING);
+      break;
+    case 0x05:
+      this->state->setState(HoermannState::State::MOVE_HALF);
+      break;
+    case 0x0A:
+      this->state->setState(HoermannState::State::VENT);
+      break;
+    case 0x00:
+      // Additional check on the low byte when the high byte is 0x00
+      if ((val & 0x00FF) == 0x61) {
+        this->state->setState(HoermannState::State::VENT);
+      } else {
+        this->state->setState(HoermannState::State::STOPPED);
+      } 
+      break;
+    default:
+      ESP_LOGW(TAG_HCI, "unknown State %x", (val & 0xFF00) >> 8);
+    }
+  }
+  return val;
+}
+
+uint16_t HoermannGarageEngine::onRegSevenChanged(TRegister *reg, uint16_t val)
+  //Observed Values, last bit 4 is assumed could not be tested as I have no UAP HCP.
+  //0x00 0x00 Relay off - Light off
+  //0x02 0x00 Relay on  - light off
+  //0x02 0x10 Relay on  - light on
+  //0x00 0x10 Relay off - light on
+  //0x00 0x14 Relay on  - light on 
+  //0x00 0x04 Relay on  - light off
+
+{
+  if ((reg->value & 0xFF00) != (val & 0xFF00)){
+    // 0x02 happen when relay menu 30 is set to 06, 07, 10 
+    this->state->setRelayOn((val & 0xFF00) >> 8 == 0x02);
+  }
+  // On second byte changed
+  if ((reg->value & 0x00FF) != (val & 0x00FF))
+  {
+    ESP_LOGI(TAG_HCI, "onRegSixChanged. address=%x, value=%x", reg->address.address, val);
+    this->state->setLigthOn((val & 0x00FF) == 0x14 || (val & 0x00FF) == 0x10);
+    this->state->setRelayOn((val & 0xFF00) >> 8 == 0x02 || (val & 0x00FF) == 0x14 || (val & 0x00FF) == 0x04); 
+  }
+  return val;
+}
+
+/**
+ * Write on 0x9C41 , byte1: counter, byte2: command
+ */
+uint16_t HoermannGarageEngine::onCounterWrite(TRegister *reg, uint16_t val)
+{
+  uint16_t counter = val & 0xFF00;
+  uint16_t command = (val & 0x00FF) << 8;
+  mb.Reg(HREG(0x9CB9 + 0), mb.Reg(HREG(0x9CB9 + 0)) | counter);
+  mb.Reg(HREG(0x9CB9 + 1), mb.Reg(HREG(0x9CB9 + 1)) | command);
+  return val;
+}
+
+/**
+ * Helper to set next Command and *not* skip Current Command before end was sent
+ */
+void HoermannGarageEngine::setCommand(bool cond, const HoermannCommand *command)
+{
+  if (cond)
+  {
+    if (nextCommand != nullptr)
+    {
+      ESP_LOGW(TAG_HCI, "Last Command was not yet fetched by modbus!");
+    }
+    else
+    {
+      nextCommand = command;
+    }
+  }
+}
+
+/**
+ * Control Functions
+ */
+void HoermannGarageEngine::stopDoor()
+{
+  //only send impulse if door is in a moving state
+  setCommand( this->state->state == HoermannState::State::CLOSING || 
+              this->state->state == HoermannState::State::OPENING ||
+              this->state->state == HoermannState::State::MOVE_HALF ||
+              this->state->state == HoermannState::State::MOVE_VENTING , &HoermannCommand::STARTIMPULSE);
+}
+void HoermannGarageEngine::closeDoor()
+{
+  setCommand(true, &HoermannCommand::STARTCLOSEDOOR);
+}
+void HoermannGarageEngine::openDoor()
+{
+  setCommand(true, &HoermannCommand::STARTOPENDOOR);
+}
+void HoermannGarageEngine::impulseDoor()
+{
+  setCommand(true, &HoermannCommand::STARTIMPULSE);
+}
+void HoermannGarageEngine::halfPositionDoor()
+{
+  setCommand(true, &HoermannCommand::STARTOPENDOORHALF);
+}
+void HoermannGarageEngine::ventilationPositionDoor()
+{
+  setCommand(true, &HoermannCommand::STARTVENTPOSITION);
+}
+void HoermannGarageEngine::turnLight(bool on)
+{
+  setCommand((on && !this->state->lightOn) || (!on && this->state->lightOn), &HoermannCommand::STARTTOGGLELAMP);
+}
+void HoermannGarageEngine::toggleLight()
+{
+  setCommand(true, &HoermannCommand::STARTTOGGLELAMP);
+}
+void HoermannGarageEngine::setPosition(int setPosition)
+{
+  // First and last movement segments seem a bit inconsistent on Promatic4, so it's better to leave it to fully open or close.
+  if (setPosition <= 5)
+    closeDoor();
+  else if (setPosition >= 95)
+    openDoor();
+  else if ((setPosition > 5) && (setPosition < 95))
+  {
+    this->state->setGotoPosition(static_cast<float>(setPosition) / 100.0f);
+    setCommand(this->state->currentPosition < this->state->gotoPosition, &HoermannCommand::STARTOPENDOOR);
+    setCommand(this->state->currentPosition > this->state->gotoPosition, &HoermannCommand::STARTCLOSEDOOR);
+  }
+}
+
+void HoermannState::setTargetPosition(float targetPosition)
+{
+  this->targetPosition = targetPosition;
+  this->changed = true;
+}
+void HoermannState::setGotoPosition(float setPosition)
+{
+  this->gotoPosition = setPosition;
+  this->changed = true;
+}
+void HoermannState::setCurrentPosition(float currentPosition)
+{
+  this->currentPosition = currentPosition;
+  this->changed = true;
+}
+void HoermannState::setLigthOn(bool lightOn)
+{
+  this->lightOn = lightOn;
+  this->changed = true;
+}
+void HoermannState::setRelayOn(bool relayOn)
+{
+  this->relayOn = relayOn;
+  this->changed = true;
+}
+void HoermannState::recordModbusResponse()
+{
+  this->lastModbusRespone = millis();
+}
+void HoermannState::clearChanged()
+{
+  this->changed = false;
+}
+void HoermannState::clearDebug()
+{
+  this->debMessage = false;
+  this->debugMessage = "Initial";
+}
 long HoermannState::responseAge()
 {
   if (this->lastModbusRespone == 0)
