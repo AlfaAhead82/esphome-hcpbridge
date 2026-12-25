@@ -1,6 +1,9 @@
 // Credits to https://github.com/Gifford47/HCPBridgeMqtt for the initial code base
 
 #include "hoermann.h"
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+HardwareSerial RS485Serial(1);
+#endif
 
 // arg1,arg4> command start value
 // arg2,arg5> command end   value
